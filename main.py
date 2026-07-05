@@ -3,8 +3,16 @@ import logging
 import re
 import math
 import cmath  # Библиотека для комплексного анализа
+import io
+
+# Инструменты для Data Science и отрисовки графиков
+import numpy as np
+import matplotlib
+matplotlib.use('Agg')
+import matplotlib.pyplot as plt
+
 from aiogram import Bot, Dispatcher, F
-from aiogram.types import Message
+from aiogram.types import Message, BufferedInputFile
 from aiogram.filters import Command
 from aiogram.utils.keyboard import ReplyKeyboardBuilder
 
@@ -12,7 +20,7 @@ from aiogram.utils.keyboard import ReplyKeyboardBuilder
 from aiogram.fsm.state import StatesGroup, State
 from aiogram.fsm.context import FSMContext
 
-TOKEN = ""
+TOKEN = "8976923526:AAEFcBq_9z5awpYmGINnNW0YBgDBPDHMRjw"
 
 bot = Bot(token=TOKEN)
 dp = Dispatcher()
@@ -26,24 +34,32 @@ class RootStates(StatesGroup):
 
 class LogStates(StatesGroup):
     waiting_for_base = State()      # Ожидание основания логарифма
-    waiting_for_argument = State()  # Ожидание подлогарифмического аргумента
+    waiting_for_argument = State()  # Ожидание подлогорифмического аргумента
 
 class TrigStates(StatesGroup):
     waiting_for_func = State()      # Ожидание выбора гиперболической функции
     waiting_for_argument = State()  # Ожидание аргумента x
 
+class PlotStates(StatesGroup):
+    waiting_for_formula = State()   # Ожидание формулы для построения графика
+
 
 # --- ГЛОБАЛЬНЫЕ МАТЕМАТИЧЕСКИЕ ХЕЛПЕРЫ ---
 
 def validate_input(text: str) -> bool:
-    """Проверяет строку на безопасность (разрешает цифры, знаки и константы e, π, i)"""
+    """Проверяет строку на безопасность в стандартных режимах"""
     user_input = text.replace(" ", "")
     return bool(re.match(r"^[0-9+\-*/.()eπi]+$", user_input))
+
+def validate_plot_input(text: str) -> bool:
+    """Проверяет строку для графика (разрешает x, популярные функции, константы, запрещает i)"""
+    user_input = text.replace(" ", "").lower()
+    # Разрешенные символы: цифры, знаки, скобки, греческая пи и буквы: e, x, s, i, n, c, o, t, g, h, a, q, r, l
+    return bool(re.match(r"^[0-9+\-*/.()eπxsincotghaqrl]+$", user_input))
 
 def parse_and_eval(text: str):
     """Преобразует математические символы в понятные для Python и вычисляет выражение"""
     s = text.replace(" ", "")
-    # Подставляем чистые числа, чтобы избежать багов с заменой букв внутри системных команд
     s = s.replace("π", f"({math.pi})")
     s = s.replace("e", f"({math.e})")
     s = s.replace("i", "(1j)")  # Переводим математическую i в комплексную 1j
@@ -91,8 +107,9 @@ def get_advanced_menu():
     builder.button(text="🌵 Корни")
     builder.button(text="🪵 Логарифмы")
     builder.button(text="📐 Тригонометрия")
+    builder.button(text="🃏 Графики")
     builder.button(text="↩️ Назад")
-    builder.adjust(2, 1, 1) # Размещаем кнопки гармонично
+    builder.adjust(2, 2, 1)
     return builder.as_markup(resize_keyboard=True)
 
 def get_degree_menu():
@@ -170,6 +187,7 @@ async def mode_back(message: Message):
 @dp.message(LogStates.waiting_for_argument, F.text == "↩️ Отмена")
 @dp.message(TrigStates.waiting_for_func, F.text == "↩️ Отмена")
 @dp.message(TrigStates.waiting_for_argument, F.text == "↩️ Отмена")
+@dp.message(PlotStates.waiting_for_formula, F.text == "↩️ Отмена")
 async def cancel_process(message: Message, state: FSMContext):
     await state.clear()
     await message.answer("Вычисление отменено", reply_markup=get_advanced_menu())
@@ -279,7 +297,7 @@ async def process_log_base(message: Message, state: FSMContext):
     await state.update_data(base_real=base_val.real, base_imag=base_val.imag, base_str=text)
     await state.set_state(LogStates.waiting_for_argument)
     await message.answer(
-        f"Основание принято: {text}.\n"
+        f"Основание принято: {text}\n"
         f"Теперь введите подлогарифмическое выражение:",
         reply_markup=get_cancel_menu()
     )
@@ -331,7 +349,7 @@ async def category_trig(message: Message, state: FSMContext):
     await state.set_state(TrigStates.waiting_for_func)
     await message.answer(
         "Вы открыли раздел Тригонометрия 📐\n"
-        "На данный момент доступен выбор только гиперболических функций. Выберите нужную:",
+        "На данный момент доступен выбор гиперболических функций. Выберите нужную:",
         reply_markup=get_hyperbolic_menu()
     )
 
@@ -353,7 +371,7 @@ async def process_trig_func(message: Message, state: FSMContext):
     await state.update_data(chosen_func=func_key, func_name=func_name)
     await state.set_state(TrigStates.waiting_for_argument)
     await message.answer(
-        f"Выбрана функция: {func_name}.\n"
+        f"Выбрана функция: {func_name}\n"
         f"Теперь введите аргумент x (можно использовать числа, π, e, i):",
         reply_markup=get_cancel_menu()
     )
@@ -370,7 +388,6 @@ async def process_trig_argument(message: Message, state: FSMContext):
         func = data['chosen_func']
         func_name = data['func_name']
         
-        # Вычисления на комплексной плоскости
         if func == "sinh":
             res = cmath.sinh(x)
         elif func == "cosh":
@@ -378,10 +395,9 @@ async def process_trig_argument(message: Message, state: FSMContext):
         elif func == "tanh":
             res = cmath.tanh(x)
         elif func == "ctanh":
-            # ctanh(x) = cosh(x) / sinh(x)
             sh_val = cmath.sinh(x)
             if abs(sh_val) < 1e-9:
-                await message.reply("❌ Ошибка! Значение sinh(x) равно или критически близко к нулю. Гиперболический котангенс не существует")
+                await message.reply("❌ Ошибка! Значение sinh(x) равно нулю. Гиперболический котангенс не существует")
                 return
             res = cmath.cosh(x) / sh_val
             
@@ -399,6 +415,126 @@ async def process_trig_argument(message: Message, state: FSMContext):
         await message.reply("Ошибочка: Деление на ноль при расчете функции! 🤕")
     except Exception:
         await message.reply("Ошибочка в синтаксисе аргумента. Проверьте знаки 🙀")
+
+
+# --- ЛОГИКА ПОСТРОЕНИЯ ГРАФИКОВ ---
+
+@dp.message(F.text == "🃏 Графики")
+async def category_plots(message: Message, state: FSMContext):
+    await state.set_state(PlotStates.waiting_for_formula)
+    await message.answer(
+        "Вы открыли раздел Графики 🃏\n"
+        "Введите функцию от одной переменной *x*\n\n"
+        "✨ **Доступная математика на графике:**\n"
+        "🎓 Классика: `sin(x)`, `cos(x)`, `tg(x)`, `ctg(x)`\n"
+        "🎰 Шинусы для счастья: `sh(x)` / `sinh(x)`, `ch(x)`, `th(x)`, `cth(x)`\n"
+        "🌸 Корень: `sqrt(x)`\n"
+        "🧮 Логарифмы: `ln(x)` (натуральный), `lg(x)` или `log(x)` (десятичный)\n\n"
+        "Сетка строго ограничена квадратом **от -20 до 20** по осям X и Y",
+        parse_mode="Markdown",
+        reply_markup=get_cancel_menu()
+    )
+
+@dp.message(PlotStates.waiting_for_formula)
+async def process_plot_formula(message: Message, state: FSMContext):
+    formula = message.text
+    
+    # Проверяем строку на безопасность расширенным валидатором
+    if not validate_plot_input(formula):
+        await message.reply(
+            "❌ Ошибка! Обнаружены недопустимые символы\n"
+            "Используйте переменную x, константы e, π и поддерживаемые математические функции"
+        )
+        return
+
+    try:
+        # Приводим к нижнему регистру для обработки любых вариантов (Tg, ctg, SIN)
+        s = formula.replace(" ", "").lower()
+        s = s.replace("π", "(pi)")
+        s = s.replace("e", "(e)")
+
+        # Генерируем сетку из 1000 точек
+        x_vals = np.linspace(-20, 20, 1000)
+
+        # Создаем мощное вычислительное NumPy-окружение для обработки массивов на лету
+        env = {
+            "x": x_vals,
+            "pi": math.pi,
+            "e": math.e,
+            # Тригонометрия (поддерживает и русские, и международные форматы)
+            "sin": np.sin,
+            "cos": np.cos,
+            "tan": np.tan,
+            "tg": np.tan,
+            "ctg": lambda x: 1.0 / np.tan(x),
+            # Гиперболические функции ("Шинусы")
+            "sinh": np.sinh,
+            "sh": np.sinh,
+            "cosh": np.cosh,
+            "ch": np.cosh,
+            "tanh": np.tanh,
+            "th": np.tanh,
+            "ctanh": lambda x: 1.0 / np.tanh(x),
+            "cth": lambda x: 1.0 / np.tanh(x),
+            # Корни и логарифмы
+            "sqrt": np.sqrt,
+            "ln": np.log,
+            "lg": np.log10,
+            "log": np.log10,
+            "__builtins__": {}  # Защита от опасных встроенных команд Python
+        }
+
+        # Вычисляем векторные значения. np.errstate красиво глушит ошибки деления на 0 (например, у ctg(0)),
+        # превращая их в inf/nan, которые Matplotlib просто пропускает при отрисовке.
+        with np.errstate(divide='ignore', invalid='ignore'):
+            y_vals = eval(s, env)
+
+        # Если введена чистая константа (например, y = 5), создаем для нее ровную прямую линию
+        if isinstance(y_vals, (int, float)):
+            y_vals = np.full_like(x_vals, y_vals)
+
+        # Создаем полотно графика
+        fig, ax = plt.subplots(figsize=(6, 6))
+        ax.plot(x_vals, y_vals, label=f"y = {formula}", color="#e54bf3", linewidth=2)
+
+        # Применяем железное квадратное ограничение от -20 до 20
+        ax.set_xlim(-20, 20)
+        ax.set_ylim(-20, 20)
+
+        # Прорисовываем жирные центральные оси координат
+        ax.axhline(0, color='black', linewidth=1.2)
+        ax.axvline(0, color='black', linewidth=1.2)
+        
+        # Добавляем координатную сетку
+        ax.grid(True, linestyle='--', alpha=0.5)
+        
+        # Подписи и заголовок
+        ax.set_title(f"График функции y = {formula}", fontsize=12, fontweight='bold')
+        ax.set_xlabel("Ось X")
+        ax.set_ylabel("Ось Y")
+        ax.legend(loc="upper right")
+
+        # Сохраняем изображение в буфер оперативной памяти
+        buffer = io.BytesIO()
+        plt.savefig(buffer, format='png', dpi=150, bbox_inches='tight')
+        buffer.seek(0)
+        plt.close(fig)  # Очищаем память
+
+        # Конвертируем буфер байтов и отправляем в Телеграм
+        photo = BufferedInputFile(buffer.getvalue(), filename="plot.png")
+        await message.answer_photo(
+            photo=photo, 
+            caption=f"📈 График функции `{formula}` успешно построен в рамках [-20; 20]!", 
+            parse_mode="Markdown",
+            reply_markup=get_advanced_menu()
+        )
+        await state.clear()
+
+    except Exception:
+        await message.reply(
+            "❌ Ошибочка в синтаксисе формулы!\n"
+            "Убедитесь, что поставили все знаки умножения и правильно закрыли скобки 👺"
+        )
 
 
 # --- ХЭНДЛЕР СТАНДАРТНОГО КАЛЬКУЛЯТОРА (Улавливает обычный текст) ---
@@ -425,7 +561,7 @@ async def calculate_text(message: Message):
 
 async def main():
     logging.basicConfig(level=logging.INFO)
-    print("Бот запущен и готов к работе...")
+    print("Бот запущен и готов строить графики...")
     await dp.start_polling(bot)
 
 if __name__ == "__main__":
