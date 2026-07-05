@@ -20,7 +20,7 @@ from aiogram.utils.keyboard import ReplyKeyboardBuilder
 from aiogram.fsm.state import StatesGroup, State
 from aiogram.fsm.context import FSMContext
 
-TOKEN = "8976923526:AAEFcBq_9z5awpYmGINnNW0YBgDBPDHMRjw"
+TOKEN = ""
 
 bot = Bot(token=TOKEN)
 dp = Dispatcher()
