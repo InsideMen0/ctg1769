@@ -28,25 +28,25 @@ class LogStates(StatesGroup):
     waiting_for_base = State()      # Ожидание основания логарифма
     waiting_for_argument = State()  # Ожидание подлогарифмического аргумента
 
+class TrigStates(StatesGroup):
+    waiting_for_func = State()      # Ожидание выбора гиперболической функции
+    waiting_for_argument = State()  # Ожидание аргумента x
+
 
 # --- ГЛОБАЛЬНЫЕ МАТЕМАТИЧЕСКИЕ ХЕЛПЕРЫ ---
 
 def validate_input(text: str) -> bool:
     """Проверяет строку на безопасность (разрешает цифры, знаки и константы e, π, i)"""
     user_input = text.replace(" ", "")
-    # Разрешаем цифры, базовые операции, степени (**), скобки и символы e, π, i
     return bool(re.match(r"^[0-9+\-*/.()eπi]+$", user_input))
 
 def parse_and_eval(text: str):
     """Преобразует математические символы в понятные для Python и вычисляет выражение"""
     s = text.replace(" ", "")
-    
-    # Заменяем на чистые числовые значения в скобках, 
-    # чтобы избежать пересечения букв в именах math.pi и math.e
+    # Подставляем чистые числа, чтобы избежать багов с заменой букв внутри системных команд
     s = s.replace("π", f"({math.pi})")
     s = s.replace("e", f"({math.e})")
-    s = s.replace("i", "(1j)")  # Переводим математическую i в питоновскую 1j
-    
+    s = s.replace("i", "(1j)")  # Переводим математическую i в комплексную 1j
     return eval(s)
 
 def format_complex(c: complex) -> str:
@@ -57,7 +57,6 @@ def format_complex(c: complex) -> str:
     real = round(real, 4)
     imag = round(imag, 4)
     
-    # Избавляемся от -0.0 после округлений
     if real == 0.0: real = 0.0
     if imag == 0.0: imag = 0.0
         
@@ -91,8 +90,9 @@ def get_advanced_menu():
     builder = ReplyKeyboardBuilder()
     builder.button(text="🌵 Корни")
     builder.button(text="🪵 Логарифмы")
+    builder.button(text="📐 Тригонометрия")
     builder.button(text="↩️ Назад")
-    builder.adjust(2, 1) # Корни и логарифмы в один ряд, кнопка Назад ниже
+    builder.adjust(2, 1, 1) # Размещаем кнопки гармонично
     return builder.as_markup(resize_keyboard=True)
 
 def get_degree_menu():
@@ -112,6 +112,16 @@ def get_log_base_menu():
     builder.adjust(3, 1)
     return builder.as_markup(resize_keyboard=True)
 
+def get_hyperbolic_menu():
+    builder = ReplyKeyboardBuilder()
+    builder.button(text="Шинус (sinh(x)) ♠️")
+    builder.button(text="Кошинус (cosh(x)) ♥️")
+    builder.button(text="Танх (tanh(x)) ♦️")
+    builder.button(text="Котанх (ctanh(x)) ♣️")
+    builder.button(text="↩️ Отмена")
+    builder.adjust(2, 2, 1)
+    return builder.as_markup(resize_keyboard=True)
+
 def get_cancel_menu():
     builder = ReplyKeyboardBuilder()
     builder.button(text="↩️ Отмена")
@@ -123,7 +133,7 @@ def get_cancel_menu():
 @dp.message(Command("start"))
 async def cmd_start(message: Message):
     await message.answer(
-        "Приветики! Я твой текстовый калькулятор.\n"
+        "Приветики! Я твой текстовый калькулятор\n"
         "Создан для решения невыносимых задач и трудоемких примеров (Например: 77+33)\n\n"
         "Выберите режим работы в меню ниже",
         reply_markup=get_main_menu()
@@ -132,15 +142,15 @@ async def cmd_start(message: Message):
 @dp.message(F.text == "Стандартный режим 🎱")
 async def mode_standard(message: Message):
     await message.answer(
-        "Выбран стандартный режим. 📝\n"
+        "Выбран стандартный режим 📝\n"
         "Просто отправь мне выражение (можно использовать π, e, i), и я его решу"
     )
 
 @dp.message(F.text == "Расширенный режим 🤖")
 async def mode_advanced(message: Message):
     await message.answer(
-        "Выбран расширенный режим. 🧬\n"
-        "Здесь будут сложные вычисления. Выберите категорию:",
+        "Выбран расширенный режим 🧬\n"
+        "Выберите категорию вычислений:",
         reply_markup=get_advanced_menu()
     )
 
@@ -158,6 +168,8 @@ async def mode_back(message: Message):
 @dp.message(RootStates.waiting_for_value, F.text == "↩️ Отмена")
 @dp.message(LogStates.waiting_for_base, F.text == "↩️ Отмена")
 @dp.message(LogStates.waiting_for_argument, F.text == "↩️ Отмена")
+@dp.message(TrigStates.waiting_for_func, F.text == "↩️ Отмена")
+@dp.message(TrigStates.waiting_for_argument, F.text == "↩️ Отмена")
 async def cancel_process(message: Message, state: FSMContext):
     await state.clear()
     await message.answer("Вычисление отменено", reply_markup=get_advanced_menu())
@@ -169,7 +181,7 @@ async def cancel_process(message: Message, state: FSMContext):
 async def category_roots(message: Message, state: FSMContext):
     await state.set_state(RootStates.waiting_for_degree)
     await message.answer(
-        "Вы открыли раздел 'Корни'. 🌵\n"
+        "Вы открыли раздел Корни 🌵\n"
         "Какая будет степень корня? Выберите вариант на кнопках или введите любое целое число больше 2:",
         reply_markup=get_degree_menu()
     )
@@ -184,7 +196,7 @@ async def process_degree(message: Message, state: FSMContext):
             n = int(text)
             if n < 2: raise ValueError
         except ValueError:
-            await message.answer("❌ Введите корректное целое число больше или равное 2.")
+            await message.answer("❌ Введите корректное целое число больше или равное 2")
             return
 
     await state.update_data(chosen_degree=n)
@@ -198,7 +210,7 @@ async def process_degree(message: Message, state: FSMContext):
 @dp.message(RootStates.waiting_for_value)
 async def process_root_value(message: Message, state: FSMContext):
     if not validate_input(message.text):
-        await message.reply("❌ Ошибка! Принимаются только цифры, знаки операций и e, π, i.")
+        await message.reply("❌ Ошибка! Принимаются только цифры, знаки операций и e, π, i")
         return
 
     try:
@@ -206,7 +218,6 @@ async def process_root_value(message: Message, state: FSMContext):
         user_data = await state.get_data()
         n = user_data['chosen_degree']
         
-        # Вычисление n комплексных корней по формуле Муавра
         z = complex(val)
         r, theta = cmath.polar(z)
         
@@ -265,7 +276,6 @@ async def process_log_base(message: Message, state: FSMContext):
         await message.answer("❌ Ошибка в синтаксисе выражения основания. Проверьте знаки")
         return
 
-    # Сохраняем вещественную и мнимую часть основания отдельно (для надежности хранения сессии)
     await state.update_data(base_real=base_val.real, base_imag=base_val.imag, base_str=text)
     await state.set_state(LogStates.waiting_for_argument)
     await message.answer(
@@ -289,25 +299,20 @@ async def process_log_argument(message: Message, state: FSMContext):
         data = await state.get_data()
         b = complex(data['base_real'], data['base_imag'])
         
-        # Главное значение логарифма по основанию b: log_b(z) = ln(z) / ln(b)
         principal = cmath.log(arg_val) / cmath.log(b)
         
-        # Расчет комплексного шага периода (Вариант Б)
-        # Если это натуральный логарифм (основание равно e), то период красивый: 2πi
         if data['base_str'] == "Натуральный (e)" or abs(b - math.e) < 1e-9:
             period_str = "2πi"
         else:
-            # Для общего случая период равен (2 * pi * i) / ln(b)
             period = (2 * math.pi * 1j) / cmath.log(b)
             p_str = format_complex(period)
-            # Оборачиваем в скобки, если период состоит из действительной и мнимой части
             period_str = f"({p_str})" if ("+" in p_str or "-" in p_str[1:]) else p_str
 
         response = f"🪵 *Вычисление логарифма:*\n"
         response += f"Основание: `{data['base_str']}`\n"
         response += f"Аргумент: `{message.text}`\n\n"
         response += f"🎯 *Главное значение:* `{format_complex(principal)}`\n\n"
-        response += f"📚 *Все значения (комплексный анализ):*\n"
+        response += f"📚 *Все значения (Комплексный анализ):*\n"
         response += f"`{format_complex(principal)} + {period_str} * k`, где `k ∈ ℤ`"
 
         await message.answer(response, parse_mode="Markdown", reply_markup=get_advanced_menu())
@@ -319,21 +324,97 @@ async def process_log_argument(message: Message, state: FSMContext):
         await message.reply("Ошибочка в синтаксисе аргумента логарифма. Проверьте знаки 🌚")
 
 
-# --- ХЭНДЛЕР СТАНДАРТНОГО КАЛЬКУЛЯТОРА (В САМОМ НИЗУ) ---
+# --- ЛОГИКА ГИПЕРБОЛИЧЕСКОЙ ТРИГОНОМЕТРИИ ---
+
+@dp.message(F.text == "📐 Тригонометрия")
+async def category_trig(message: Message, state: FSMContext):
+    await state.set_state(TrigStates.waiting_for_func)
+    await message.answer(
+        "Вы открыли раздел Тригонометрия 📐\n"
+        "На данный момент доступен выбор только гиперболических функций. Выберите нужную:",
+        reply_markup=get_hyperbolic_menu()
+    )
+
+@dp.message(TrigStates.waiting_for_func)
+async def process_trig_func(message: Message, state: FSMContext):
+    text = message.text
+    func_map = {
+        "Шинус (sinh(x)) ♠️": ("sinh", "шинус (sinh)"),
+        "Кошинус (cosh(x)) ♥️": ("cosh", "кошинус (cosh)"),
+        "Танх (tanh(x)) ♦️": ("tanh", "танх (tanh)"),
+        "Котанх (ctanh(x)) ♣️": ("ctanh", "котанх (ctanh)")
+    }
+    
+    if text not in func_map:
+        await message.answer("❌ Пожалуйста, выберите функцию из предложенных на кнопках")
+        return
+        
+    func_key, func_name = func_map[text]
+    await state.update_data(chosen_func=func_key, func_name=func_name)
+    await state.set_state(TrigStates.waiting_for_argument)
+    await message.answer(
+        f"Выбрана функция: {func_name}.\n"
+        f"Теперь введите аргумент x (можно использовать числа, π, e, i):",
+        reply_markup=get_cancel_menu()
+    )
+
+@dp.message(TrigStates.waiting_for_argument)
+async def process_trig_argument(message: Message, state: FSMContext):
+    if not validate_input(message.text):
+        await message.reply("❌ Ошибка! Принимаются только цифры, знаки операций и e, π, i")
+        return
+        
+    try:
+        x = complex(parse_and_eval(message.text))
+        data = await state.get_data()
+        func = data['chosen_func']
+        func_name = data['func_name']
+        
+        # Вычисления на комплексной плоскости
+        if func == "sinh":
+            res = cmath.sinh(x)
+        elif func == "cosh":
+            res = cmath.cosh(x)
+        elif func == "tanh":
+            res = cmath.tanh(x)
+        elif func == "ctanh":
+            # ctanh(x) = cosh(x) / sinh(x)
+            sh_val = cmath.sinh(x)
+            if abs(sh_val) < 1e-9:
+                await message.reply("❌ Ошибка! Значение sinh(x) равно или критически близко к нулю. Гиперболический котангенс не существует")
+                return
+            res = cmath.cosh(x) / sh_val
+            
+        output = format_complex(res)
+        
+        response = f"📐 *Вычисление гиперболической функции:*\n"
+        response += f"Функция: `{func_name}`\n"
+        response += f"Аргумент x: `{message.text}`\n\n"
+        response += f"🎯 *Результат:* `{output}`"
+        
+        await message.answer(response, parse_mode="Markdown", reply_markup=get_advanced_menu())
+        await state.clear()
+        
+    except ZeroDivisionError:
+        await message.reply("Ошибочка: Деление на ноль при расчете функции! 🤕")
+    except Exception:
+        await message.reply("Ошибочка в синтаксисе аргумента. Проверьте знаки 🙀")
+
+
+# --- ХЭНДЛЕР СТАНДАРТНОГО КАЛЬКУЛЯТОРА (Улавливает обычный текст) ---
 
 @dp.message(F.text)
 async def calculate_text(message: Message):
     if not validate_input(message.text):
         await message.reply(
             "❌❌❌ Ошибочка! ❌❌❌\n"
-            "Я принимаю цифры, знаки (+, -, *, /, **), скобки и константы: e, π, i.\n"
+            "Я принимаю цифры, знаки (+, -, *, /, **), скобки и константы: e, π, i\n"
             "Попробуйте снова!"
         )
         return
 
     try:
         result = parse_and_eval(message.text)
-        # Если результат комплексный, красиво его отформатируем
         output = format_complex(complex(result)) if isinstance(result, (complex, float, int)) else result
         await message.reply(f"Результат:  `{output}`", parse_mode="Markdown")
     except ZeroDivisionError:
